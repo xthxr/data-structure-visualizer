@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}';"
+    />
+    <title>DS Visualizer</title>
+    <link rel="stylesheet" href="{{styleUri}}" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="header">
+        <div class="headerMain">
+          <h1>Data Structure Visualizer</h1>
+          <p id="subtitleText" class="subtitle">0 Data Structures found</p>
+        </div>
+        <div class="headerActions">
+          <div class="filterWrap">
+            <button id="filterBtn" type="button" aria-haspopup="true" aria-expanded="false">
+              Filter
+              <span id="filterCount" class="filterCount">All</span>
+            </button>
+            <div id="filterDropdown" class="filterDropdown" hidden>
+              <div class="filterDropdownActions">
+                <button id="selectAllFilters" type="button">Select all</button>
+                <button id="clearAllFilters" type="button">Clear</button>
+              </div>
+              <div id="filterOptions" class="filterOptions"></div>
+            </div>
+          </div>
+          <button id="refreshBtn" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <section class="outputPanel" aria-live="polite">
+        <p id="emptyState" class="hint">No structure output available yet.</p>
+        <div id="outputGrid" class="outputGrid"></div>
+      </section>
+    </main>
+
+    <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
+  </body>
+</html>

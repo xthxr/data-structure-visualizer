@@ -1,0 +1,92 @@
+{
+  "name": "ds-visualizer",
+  "displayName": "DS Visualizer",
+  "description": "Visualize arrays, stacks, queues, linked lists, hash tables, maps, trees, graphs, and disjoint sets from code or DSL.",
+  "version": "0.0.1",
+  "publisher": "your-publisher-id",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/visual-dsa.git"
+  },
+  "homepage": "https://github.com/your-username/visual-dsa#readme",
+  "bugs": {
+    "url": "https://github.com/your-username/visual-dsa/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "keywords": [
+    "data-structures",
+    "visualization",
+    "algorithms",
+    "education",
+    "graph",
+    "tree"
+  ],
+  "categories": [
+    "Visualization",
+    "Education"
+  ],
+  "files": [
+    "out/**",
+    "webview/**",
+    "resources/**",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "package.json"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "dsVisualizerPanel",
+          "title": "DS Visualizer",
+          "icon": "resources/ds-visualizer.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "dsVisualizer.start",
+        "title": "DS Visualizer: Start"
+      },
+      {
+        "command": "dsVisualizer.refresh",
+        "title": "DS Visualizer: Refresh Output"
+      }
+    ],
+    "views": {
+      "dsVisualizerPanel": [
+        {
+          "id": "dsVisualizer.outputView",
+          "name": "Output",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "dsVisualizer.refresh",
+          "when": "view == dsVisualizer.outputView",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -w -p ./",
+    "package:vsix": "npx @vscode/vsce package",
+    "publish:vsce": "npx @vscode/vsce publish"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.15",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.5.4"
+  }
+}

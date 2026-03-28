@@ -1,0 +1,102 @@
+import java.util.*;
+
+public class StrictMatrixJava {
+  static final class DoublyLinkedList<T> {
+    void add(T value) {}
+    void removeFirst() {}
+  }
+
+  static final class CircularLinkedList<T> {
+    void add(T value) {}
+    void removeFirst() {}
+  }
+
+  static final class UnionFind {
+    void unite(int a, int b) {}
+  }
+
+  static final class BST<T extends Comparable<T>> {
+    void insert(T value) {}
+  }
+
+  public static void main(String[] args) {
+    // Array
+    int[] arr = {1, 2, 3};
+    arr[2] = 30;
+
+    // Stack
+    Stack<Integer> stack = new Stack<>();
+    stack.push(10);
+    stack.push(20);
+    stack.pop();
+
+    // Queue
+    Queue<Integer> queue = new LinkedList<>();
+    queue.offer(1);
+    queue.offer(2);
+    queue.poll();
+
+    // Deque
+    Deque<Integer> dequeDs = new ArrayDeque<>();
+    dequeDs.push(5);
+    dequeDs.push(6);
+    dequeDs.pop();
+
+    // Linked List
+    LinkedList<Integer> linkedList = new LinkedList<>();
+    linkedList.add(100);
+    linkedList.add(200);
+
+    // Doubly Linked List (custom type)
+    DoublyLinkedList<Integer> doublyList = new DoublyLinkedList<>();
+    doublyList.add(7);
+    doublyList.add(8);
+
+    // Circular Linked List (custom type)
+    CircularLinkedList<Integer> circularList = new CircularLinkedList<>();
+    circularList.add(9);
+    circularList.add(10);
+
+    // Map
+    HashMap<String, Integer> mapData = new HashMap<>();
+    mapData.put("x", 1);
+    mapData.put("y", 2);
+
+    // Hash Table (set-style)
+    HashSet<String> hashSet = new HashSet<>();
+    hashSet.add("k1");
+    hashSet.add("k2");
+
+    // Binary Search Tree
+    BST<Integer> bst = new BST<>();
+    bst.insert(8);
+    bst.insert(4);
+    bst.insert(10);
+    bst.insert(2);
+    bst.insert(6);
+    bst.insert(9);
+
+    List<List<int[]>> wgraph = new ArrayList<>();
+    wgraph.get(0).add(new int[] {1, 5});
+    wgraph.get(0).add(new int[] {2, 3});
+    wgraph.get(1).add(new int[] {3, 2});
+    wgraph.get(2).add(new int[] {3, 7});
+
+    List<List<Integer>> graph = new ArrayList<>();
+    graph.get(0).add(1);
+    graph.get(0).add(2);
+    graph.get(1).add(0);
+    graph.get(1).add(3);
+    graph.get(2).add(0);
+    graph.get(2).add(4);
+    graph.get(3).add(1);
+    graph.get(3).add(5);
+    graph.get(4).add(2);
+    graph.get(5).add(3);
+
+    // Disjoint Set (Union-Find style)
+    UnionFind uf = new UnionFind();
+    uf.unite(1, 2);
+    uf.unite(2, 3);
+  }
+}

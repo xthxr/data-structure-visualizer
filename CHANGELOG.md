@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [0.0.1] - 2026-03-29
+
+### Added
+- VS Code side-panel DS visualizer webview.
+- Pattern-based extraction for Python, Java, and C++ with DSL fallback.
+- Rendering support for linear structures, hash table, map, binary tree, binary search tree, graph, weighted graph, and disjoint set.
+- Compact card UI with default-collapsed behavior and structure filtering.
+
+### Improved
+- Graph rendering updated with deterministic force-directed layout.
+- Reciprocal weighted edges render as separate curved edges when weights differ.
+- Long edge weights are abbreviated visually with full value preserved in tooltip metadata.
