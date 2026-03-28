@@ -3,15 +3,15 @@
   "displayName": "DS Visualizer",
   "description": "Visualize arrays, stacks, queues, linked lists, hash tables, maps, trees, graphs, and disjoint sets from code or DSL.",
   "version": "0.0.1",
-  "publisher": "your-publisher-id",
+  "publisher": "AtharAkram",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-username/visual-dsa.git"
+    "url": "https://github.com/xthxr/data-structure-visualizer.git"
   },
-  "homepage": "https://github.com/your-username/visual-dsa#readme",
+  "homepage": "https://github.com/xthxr/data-structure-visualizer#readme",
   "bugs": {
-    "url": "https://github.com/your-username/visual-dsa/issues"
+    "url": "https://github.com/xthxr/data-structure-visualizer/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
