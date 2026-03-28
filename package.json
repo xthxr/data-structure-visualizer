@@ -1,6 +1,7 @@
 {
   "name": "ds-visualizer",
   "displayName": "DS Visualizer",
+  "icon": "resources/extension-icon.png",
   "description": "Visualize arrays, stacks, queues, linked lists, hash tables, maps, trees, graphs, and disjoint sets from code or DSL.",
   "version": "0.0.1",
   "publisher": "AtharAkram",
