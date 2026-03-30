@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.0.2] - 2026-03-31
+
+### Changed
+- Marketplace listing icon updated to `resources/icon.png`.
+- Extension manifest metadata refreshed (description and keywords) to match current code support.
+- Package version bumped to `0.0.2`.
+
 ## [0.0.1] - 2026-03-29
 
 ### Added
