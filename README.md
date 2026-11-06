@@ -15,6 +15,7 @@ This implementation phase moves away from operation playback and focuses on fina
   - Fallback DSL parser for `@ds` blocks.
 - Auto-refreshes on active editor switch and file save.
 - Includes manual refresh action in the view title and command palette.
+- Links visualized array elements, container entries, tree nodes, and graph edges to their inferred source lines. Click a visual item to jump to its code; selecting its source line highlights the item and opens its card.
 
 ## Commands
 
@@ -38,6 +39,9 @@ Notes:
 
 - Code extraction is best effort and intentionally tolerant.
 - Complex control flow may lead to partial visualization with medium/low confidence.
+- Snapshots are inferred from source text; the extension does not execute code or inspect runtime state.
+- To keep the editor responsive, analysis rejects files over 1,000,000 characters, array indices above 10,000, loop expansions above 20,000 lines, and trees with more than 2,000 insertions. The panel explains when a limit is reached.
+- Graphs above 120 nodes or 500 edges and trees deeper than 12 levels or larger than 500 nodes are not drawn.
 
 ## Quick Test (Code Parsing)
 
@@ -189,6 +193,8 @@ npm install
 ```powershell
 npm run compile
 ```
+
+Run the automated parser and fixture checks with `npm test`.
 
 3. Press `F5` to launch Extension Development Host.
 4. Open any supported file.

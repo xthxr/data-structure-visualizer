@@ -80,6 +80,13 @@ body {
   font-size: 0.76rem;
 }
 
+.analysisNotes {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
 button {
   border: 1px solid var(--line-soft);
   background: var(--button-bg);
@@ -290,6 +297,35 @@ button:focus-visible,
   font-family: var(--vscode-editor-font-family, var(--vscode-font-family, Consolas));
   font-size: 0.78rem;
   font-weight: 600;
+}
+
+.sourceLinked {
+  cursor: pointer;
+}
+
+.sourceLinked:hover {
+  outline: 1px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.sourceLinked.isSourceActive {
+  outline: 2px solid var(--state-warning);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-warning) 28%, transparent);
+}
+
+.graphLine.sourceLinked {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.graphLine.sourceLinked.isSourceActive {
+  stroke: var(--state-warning);
+  stroke-width: 3;
+}
+
+.graphWeightLabel.sourceLinked {
+  cursor: pointer;
 }
 
 .stackNode {

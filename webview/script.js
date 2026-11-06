@@ -2,11 +2,12 @@ const vscode = acquireVsCodeApi();
 
 /**
  * @typedef {{ key: string, value: string }} HashEntry
- * @typedef {{ kind: "linear", structureType: string, name: string, items: string[] }} LinearStructure
- * @typedef {{ kind: "hash-table", structureType: "hash-table", name: string, entries: HashEntry[] }} HashStructure
- * @typedef {{ kind: "map", structureType: "map", name: string, entries: HashEntry[] }} MapStructure
- * @typedef {{ kind: "tree", structureType: "binary-tree" | "binary-search-tree", name: string, levels: string[][] }} TreeStructure
- * @typedef {{ kind: "graph", structureType: "graph" | "weighted-graph", name: string, nodeCount: number, edges: Array<{ from: string, to: string, weight?: string }> }} GraphStructure
+ * @typedef {{ kind: "linear", structureType: string, name: string, items: string[], itemSourceLines?: Array<number | undefined> }} LinearStructure
+ * @typedef {{ key: string, value: string, sourceLine?: number }} SourceEntry
+ * @typedef {{ kind: "hash-table", structureType: "hash-table", name: string, entries: SourceEntry[] }} HashStructure
+ * @typedef {{ kind: "map", structureType: "map", name: string, entries: SourceEntry[] }} MapStructure
+ * @typedef {{ kind: "tree", structureType: "binary-tree" | "binary-search-tree", name: string, nodes: Array<{path: string, value: string, sourceLine?: number}> }} TreeStructure
+ * @typedef {{ kind: "graph", structureType: "graph" | "weighted-graph", name: string, nodeCount: number, edges: Array<{ from: string, to: string, weight?: string, sourceLine?: number }> }} GraphStructure
  * @typedef {{ kind: "disjoint-set", structureType: "disjoint-set", name: string, groups: string[][] }} DisjointSetStructure
  * @typedef {LinearStructure | HashStructure | MapStructure | TreeStructure | GraphStructure | DisjointSetStructure} StructureSnapshot
  * @typedef {{
@@ -21,6 +22,8 @@ const vscode = acquireVsCodeApi();
 
 const outputGrid = document.getElementById("outputGrid");
 const emptyState = document.getElementById("emptyState");
+const analysisMeta = document.getElementById("analysisMeta");
+const analysisNotes = document.getElementById("analysisNotes");
 const refreshBtn = document.getElementById("refreshBtn");
 const filterBtn = document.getElementById("filterBtn");
 const filterCount = document.getElementById("filterCount");
@@ -36,6 +39,8 @@ let selectedStructureKeys = new Set();
 /** @type {Set<string>} */
 let collapsedStructureKeys = new Set();
 let isFilterOpen = false;
+let hasPayload = false;
+let activeSourceLine;
 
 refreshBtn.addEventListener("click", () => {
   vscode.postMessage({ type: "requestRefresh" });
@@ -78,6 +83,10 @@ window.addEventListener("message", (event) => {
   const message = event.data;
   if (message?.type === "initData") {
     renderPayload(message.payload);
+  } else if (message?.type === "highlightSource") {
+    activeSourceLine = Number.isInteger(message.line) ? message.line : undefined;
+    renderGrid();
+    highlightSourceLine(activeSourceLine);
   }
 });
 
@@ -88,26 +97,43 @@ vscode.postMessage({ type: "ready" });
  */
 function renderPayload(payload) {
   const structures = Array.isArray(payload?.structures) ? payload.structures : [];
+  const previousKeys = new Set(currentStructures.map((item, index) => getStructureKey(item, index)));
+  const hadAllSelected = selectedStructureKeys.size === previousKeys.size;
   currentStructures = structures;
+  activeSourceLine = Number.isInteger(payload?.activeSourceLine) ? payload.activeSourceLine : undefined;
   updateStructureCountText(currentStructures.length);
-
-  // Collapse all structures by default on each fresh payload.
-  collapsedStructureKeys = new Set(currentStructures.map((item, index) => getStructureKey(item, index)));
+  currentStructures.forEach((item, index) => {
+    const key = getStructureKey(item, index);
+    if (!previousKeys.has(key)) {
+      collapsedStructureKeys.add(key);
+      if (hadAllSelected) selectedStructureKeys.add(key);
+    }
+  });
+  analysisMeta.textContent = `${payload?.mode === "dsl" ? "DSL" : "Static inference"} · ${payload?.sourceLanguage || "unknown"} · ${payload?.confidence || "low"} confidence`;
+  analysisNotes.replaceChildren();
+  (Array.isArray(payload?.notes) ? payload.notes : []).forEach((note) => {
+    const item = document.createElement("li");
+    item.textContent = note;
+    analysisNotes.appendChild(item);
+  });
 
   syncSelectionState(currentStructures);
+  hasPayload = true;
   renderFilterOptions(currentStructures);
   updateFilterCount();
   renderGrid();
+  highlightSourceLine(activeSourceLine);
 }
 
 function renderGrid() {
   const visibleStructures = currentStructures.filter((structure, index) => {
     const key = getStructureKey(structure, index);
-    return selectedStructureKeys.has(key);
+    return selectedStructureKeys.has(key) || structureHasSourceLine(structure, activeSourceLine);
   });
 
   outputGrid.innerHTML = "";
   if (visibleStructures.length === 0) {
+    emptyState.textContent = currentStructures.length ? "No structures selected in the filter." : "No structure output available.";
     emptyState.style.display = "block";
     return;
   }
@@ -116,6 +142,9 @@ function renderGrid() {
   visibleStructures.forEach((structure, index) => {
     const originalIndex = currentStructures.indexOf(structure);
     const key = getStructureKey(structure, originalIndex === -1 ? index : originalIndex);
+    if (structureHasSourceLine(structure, activeSourceLine)) {
+      collapsedStructureKeys.delete(key);
+    }
     outputGrid.appendChild(renderStructureCard(structure, key));
   });
 }
@@ -132,6 +161,7 @@ function renderStructureCard(structure, structureKey) {
   card.addEventListener("toggle", () => {
     if (card.open) {
       collapsedStructureKeys.delete(structureKey);
+      if (!body.hasChildNodes()) renderBody();
     } else {
       collapsedStructureKeys.add(structureKey);
     }
@@ -161,38 +191,37 @@ function renderStructureCard(structure, structureKey) {
   const body = document.createElement("div");
   body.className = "structureBody";
 
+  function renderBody() {
+
   if (structure.kind === "linear") {
     body.appendChild(renderLinearStructure(structure));
-    card.appendChild(body);
-    return card;
+    return;
   }
 
   if (structure.kind === "hash-table") {
     body.appendChild(renderMapLikeStructure(structure));
-    card.appendChild(body);
-    return card;
+    return;
   }
 
   if (structure.kind === "map") {
     body.appendChild(renderMapLikeStructure(structure));
-    card.appendChild(body);
-    return card;
+    return;
   }
 
   if (structure.kind === "tree") {
     body.appendChild(renderTreeStructure(structure));
-    card.appendChild(body);
-    return card;
+    return;
   }
 
   if (structure.kind === "graph") {
     body.appendChild(renderGraphStructure(structure));
-    card.appendChild(body);
-    return card;
+    return;
   }
 
   body.appendChild(renderDisjointSetStructure(structure));
+  }
   card.appendChild(body);
+  if (card.open) renderBody();
   return card;
 }
 
@@ -229,7 +258,8 @@ function renderLinearStructure(structure) {
   if (structure.structureType === "stack") {
     const topToBottom = [...structure.items].reverse();
     topToBottom.forEach((value, index) => {
-      const box = createNodeBox(value);
+      const originalIndex = structure.items.length - 1 - index;
+      const box = createNodeBox(value, structure.itemSourceLines?.[originalIndex]);
       box.classList.add("stackNode");
       if (index === 0) {
         box.classList.add("stackTopNode");
@@ -245,7 +275,7 @@ function renderLinearStructure(structure) {
       : "";
 
   structure.items.forEach((value, index) => {
-    const node = createNodeBox(value);
+    const node = createNodeBox(value, structure.itemSourceLines?.[index]);
 
     if (structure.structureType === "queue" || structure.structureType === "deque") {
       if (index === 0) {
@@ -291,6 +321,7 @@ function renderMapLikeStructure(structure) {
     structure.entries.forEach((entry) => {
       const row = document.createElement("div");
       row.className = "mapRow";
+      linkToSource(row, entry.sourceLine);
 
       const key = document.createElement("span");
       key.className = "mapKey";
@@ -321,26 +352,25 @@ function renderTreeStructure(structure) {
   const wrap = document.createElement("div");
   wrap.className = "treeWrap";
 
-  if (!Array.isArray(structure.levels) || structure.levels.length === 0) {
+  if (!Array.isArray(structure.nodes) || structure.nodes.length === 0) {
     wrap.appendChild(createHint("Empty"));
     return wrap;
   }
 
-  const levels = structure.levels.filter((level) => Array.isArray(level) && level.length > 0);
-  if (levels.length === 0) {
-    wrap.appendChild(createHint("Empty"));
+  if (structure.nodes.length > 500 || structure.nodes.some((node) => node.path.length > 12)) {
+    wrap.appendChild(createHint("Tree is too large to render (maximum depth: 12, maximum nodes: 500)."));
     return wrap;
   }
+  const maxDepth = Math.max(...structure.nodes.map((node) => node.path.length));
 
   const nodeSize = 34;
   const minStep = 52;
   const verticalGap = 52;
   const topPadding = 8;
   const sidePadding = 18;
-  const maxDepth = levels.length - 1;
   const maxSlots = Math.max(1, 2 ** maxDepth);
   const sceneWidth = sidePadding * 2 + maxSlots * minStep;
-  const sceneHeight = topPadding * 2 + levels.length * nodeSize + Math.max(0, levels.length - 1) * verticalGap;
+  const sceneHeight = topPadding * 2 + (maxDepth + 1) * nodeSize + maxDepth * verticalGap;
 
   const scene = document.createElement("div");
   scene.className = "treeScene";
@@ -352,63 +382,41 @@ function renderTreeStructure(structure) {
   svg.setAttribute("viewBox", `0 0 ${sceneWidth} ${sceneHeight}`);
   svg.setAttribute("preserveAspectRatio", "none");
 
-  /** @type {Array<Array<{ x: number, y: number, value: string }>>} */
-  const positioned = [];
-
-  levels.forEach((level, depth) => {
-    const row = [];
+  const positioned = new Map();
+  structure.nodes.forEach((node) => {
+    const depth = node.path.length;
     const slotCount = Math.max(1, 2 ** depth);
     const slotWidth = (sceneWidth - sidePadding * 2) / slotCount;
-    const slotIndices = getLevelSlotIndices(level.length, slotCount);
+    const slot = node.path.split("").reduce((number, direction) => number * 2 + (direction === "R" ? 1 : 0), 0);
     const y = topPadding + depth * (nodeSize + verticalGap) + nodeSize / 2;
-
-    level.forEach((value, index) => {
-      const slot = slotIndices[index];
-      const x = sidePadding + slotWidth * (slot + 0.5);
-      row.push({ x, y, value });
-    });
-
-    positioned.push(row);
+    const x = sidePadding + slotWidth * (slot + 0.5);
+    positioned.set(node.path, { x, y, value: node.value, sourceLine: node.sourceLine });
   });
 
-  for (let depth = 0; depth < positioned.length - 1; depth++) {
-    const current = positioned[depth];
-    const next = positioned[depth + 1];
-
-    current.forEach((parent, parentIndex) => {
-      const leftChild = next[parentIndex * 2];
-      const rightChild = next[parentIndex * 2 + 1];
-
-      if (leftChild) {
-        svg.appendChild(createTreeEdge(parent.x, parent.y + nodeSize / 2 - 3, leftChild.x, leftChild.y - nodeSize / 2 + 3));
-      }
-
-      if (rightChild) {
-        svg.appendChild(createTreeEdge(parent.x, parent.y + nodeSize / 2 - 3, rightChild.x, rightChild.y - nodeSize / 2 + 3));
-      }
-    });
-  }
+  positioned.forEach((node, path) => {
+    if (!path) return;
+    const parent = positioned.get(path.slice(0, -1));
+    if (parent) svg.appendChild(createTreeEdge(parent.x, parent.y + nodeSize / 2 - 3, node.x, node.y - nodeSize / 2 + 3));
+  });
 
   scene.appendChild(svg);
 
-  positioned.forEach((row, depth) => {
-    const isLeafLevel = depth === positioned.length - 1;
-    row.forEach((node) => {
+  positioned.forEach((node, path) => {
       const chip = document.createElement("div");
       chip.className = "treeNode";
       chip.style.left = `${node.x}px`;
       chip.style.top = `${node.y}px`;
       chip.textContent = node.value;
+      linkToSource(chip, node.sourceLine);
 
-      if (depth === 0) {
+      if (path.length === 0) {
         chip.classList.add("treeRootNode");
       }
-      if (isLeafLevel) {
+      if (!positioned.has(path + "L") && !positioned.has(path + "R")) {
         chip.classList.add("treeLeafNode");
       }
 
       scene.appendChild(chip);
-    });
   });
 
   wrap.appendChild(scene);
@@ -451,6 +459,11 @@ function renderGraphStructure(structure) {
   const nodeLabels = collectGraphNodes(structure);
   if (nodeLabels.length === 0) {
     wrap.appendChild(createHint("Empty"));
+    return wrap;
+  }
+
+  if (nodeLabels.length > 120 || structure.edges.length > 500) {
+    wrap.appendChild(createHint(`Graph is too large to render (${nodeLabels.length} nodes, ${structure.edges.length} edges; limits: 120 nodes and 500 edges).`));
     return wrap;
   }
 
@@ -511,6 +524,7 @@ function renderGraphStructure(structure) {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("class", edge.isReciprocal ? "graphLine graphLineReciprocal" : "graphLine");
     path.setAttribute("d", edgeGeometry.pathData);
+    linkToSource(path, edge.sourceLine);
     svg.appendChild(path);
 
     if (edge.weight) {
@@ -541,6 +555,7 @@ function renderGraphStructure(structure) {
       label.setAttribute("y", String(labelPosition.y));
       label.textContent = compactWeight;
       addSvgTitle(label, fullWeight);
+      linkToSource(label, edge.sourceLine);
       svg.appendChild(label);
     }
   });
@@ -557,6 +572,7 @@ function renderGraphStructure(structure) {
     node.style.left = `${position.x}px`;
     node.style.top = `${position.y}px`;
     node.textContent = label;
+    linkToSource(node, edges.find((edge) => edge.from === label || edge.to === label)?.sourceLine);
     scene.appendChild(node);
   });
 
@@ -581,7 +597,7 @@ function collectGraphNodes(structure) {
 
   const numeric = Array.from(labels).every((label) => Number.isFinite(Number(label)));
   if (numeric && Number.isFinite(structure.nodeCount) && structure.nodeCount > 0) {
-    for (let index = 0; index < structure.nodeCount; index++) {
+    for (let index = 0; index < Math.min(structure.nodeCount, 121); index++) {
       labels.add(String(index));
     }
   }
@@ -604,7 +620,7 @@ function buildRenderableGraphEdges(structure) {
     }
 
     seenDirected.add(key);
-    uniqueDirected.push({ from, to, weight });
+    uniqueDirected.push({ from, to, weight, sourceLine: edge.sourceLine });
   });
 
   const pairGroups = new Map();
@@ -652,6 +668,7 @@ function buildRenderableGraphEdges(structure) {
           from: edge.from,
           to: edge.to,
           weight: edge.weight,
+          sourceLine: edge.sourceLine,
           curveOffset: loopOffsets[index] + 26,
           isReciprocal: true,
         });
@@ -668,6 +685,7 @@ function buildRenderableGraphEdges(structure) {
         from: group.left,
         to: group.right,
         weight: forward[0].weight,
+        sourceLine: forward[0].sourceLine,
         curveOffset: 0,
         isReciprocal: false,
       });
@@ -683,6 +701,7 @@ function buildRenderableGraphEdges(structure) {
           from: edge.from,
           to: edge.to,
           weight: edge.weight,
+          sourceLine: edge.sourceLine,
           curveOffset: forwardOffsets[index],
           isReciprocal: true,
         });
@@ -693,6 +712,7 @@ function buildRenderableGraphEdges(structure) {
           from: edge.from,
           to: edge.to,
           weight: edge.weight,
+          sourceLine: edge.sourceLine,
           curveOffset: backwardOffsets[index],
           isReciprocal: true,
         });
@@ -708,6 +728,7 @@ function buildRenderableGraphEdges(structure) {
         from: edge.from,
         to: edge.to,
         weight: edge.weight,
+        sourceLine: edge.sourceLine,
         curveOffset: offsets[index],
         isReciprocal: false,
       });
@@ -1227,11 +1248,50 @@ function createCell(text, type) {
   return cell;
 }
 
-function createNodeBox(value) {
+function createNodeBox(value, sourceLine) {
   const box = document.createElement("span");
   box.className = "nodeBox";
   box.textContent = value;
+  linkToSource(box, sourceLine);
   return box;
+}
+
+function linkToSource(element, sourceLine) {
+  if (!Number.isInteger(sourceLine) || sourceLine < 1) {
+    return;
+  }
+
+  element.dataset.sourceLine = String(sourceLine);
+  element.classList.add("sourceLinked");
+  element.title = `Go to source line ${sourceLine}`;
+  element.addEventListener("click", (event) => {
+    event.stopPropagation();
+    vscode.postMessage({ type: "revealSource", line: sourceLine });
+  });
+}
+
+function highlightSourceLine(sourceLine) {
+  activeSourceLine = Number.isInteger(sourceLine) ? sourceLine : undefined;
+  document.querySelectorAll(".sourceLinked.isSourceActive").forEach((element) => {
+    element.classList.remove("isSourceActive");
+  });
+
+  if (!activeSourceLine) {
+    return;
+  }
+
+  const matches = document.querySelectorAll(`[data-source-line="${activeSourceLine}"]`);
+  matches.forEach((element) => element.classList.add("isSourceActive"));
+  matches[0]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function structureHasSourceLine(structure, sourceLine) {
+  if (!Number.isInteger(sourceLine)) return false;
+  if (structure.kind === "linear") return structure.itemSourceLines?.includes(sourceLine) ?? false;
+  if (structure.kind === "tree") return structure.nodes.some((node) => node.sourceLine === sourceLine);
+  if (structure.kind === "graph") return structure.edges.some((edge) => edge.sourceLine === sourceLine);
+  if (structure.kind === "map" || structure.kind === "hash-table") return structure.entries.some((entry) => entry.sourceLine === sourceLine);
+  return false;
 }
 
 function createHint(text) {
@@ -1291,16 +1351,13 @@ function getStructureOptionLabel(structure) {
 function syncSelectionState(structures) {
   const validKeys = new Set(structures.map((structure, index) => getStructureKey(structure, index)));
 
-  if (selectedStructureKeys.size === 0) {
+  if (!hasPayload) {
     selectedStructureKeys = new Set(validKeys);
   } else {
     selectedStructureKeys = new Set(
       Array.from(selectedStructureKeys).filter((key) => validKeys.has(key))
     );
 
-    if (selectedStructureKeys.size === 0 && structures.length > 0) {
-      selectedStructureKeys = new Set(validKeys);
-    }
   }
 
   collapsedStructureKeys = new Set(

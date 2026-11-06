@@ -3,7 +3,7 @@
   "displayName": "DS Visualizer",
   "icon": "resources/icon.png",
   "description": "Visualize arrays, stacks, queues, linked lists, maps, trees, graphs, and disjoint sets from Java, Python, C++, C, or @ds DSL.",
-  "version": "0.0.2",
+  "version": "1.0.3",
   "publisher": "AtharAkram",
   "license": "MIT",
   "repository": {
@@ -85,6 +85,7 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
+    "test": "npm run compile && node --test test/*.test.js",
     "watch": "tsc -w -p ./",
     "package:vsix": "npx @vscode/vsce package",
     "publish:vsce": "npx @vscode/vsce publish"

@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.3] - 2026-11-07
+
+### Added
+- Source-line links between visualized structures and the original code.
+- Selection-based highlighting and navigation from visual items back to source.
+- Automated parser and fixture tests.
+
+### Improved
+- Added safe analysis limits for large files, indexes, loops, trees, and graphs.
+- Improved graph and tree rendering behavior for dense or oversized snapshots.
+
 ## [0.0.2] - 2026-03-31
 
 ### Changed

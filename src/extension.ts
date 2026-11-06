@@ -53,7 +53,11 @@ export function activate(context: vscode.ExtensionContext): void {
     provider.refreshFromDocument(document, false);
   });
 
-  context.subscriptions.push(startCommand, refreshCommand, activeEditorListener, saveListener);
+  const selectionListener = vscode.window.onDidChangeTextEditorSelection((event) => {
+    provider.setActiveSourceLine(event.textEditor.document, event.selections[0]?.active.line);
+  });
+
+  context.subscriptions.push(startCommand, refreshCommand, activeEditorListener, saveListener, selectionListener);
 
   if (vscode.window.activeTextEditor) {
     provider.refreshFromDocument(vscode.window.activeTextEditor.document, false);
@@ -69,6 +73,9 @@ class DSOutputViewProvider implements vscode.WebviewViewProvider {
 
   private view: vscode.WebviewView | undefined;
   private latestPayload: VisualizationPayload | undefined;
+  private latestDocumentKey: string | undefined;
+  private latestDocumentUri: string | undefined;
+  private activeSourceLine: number | undefined;
 
   constructor(private readonly extensionUri: vscode.Uri) {}
 
@@ -90,7 +97,7 @@ class DSOutputViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      const typed = message as { type?: string };
+      const typed = message as { type?: string; line?: unknown };
       if (typed.type === "ready") {
         this.postPayload();
       }
@@ -104,13 +111,26 @@ class DSOutputViewProvider implements vscode.WebviewViewProvider {
 
         this.refreshFromDocument(editor.document, true);
       }
+
+      if (typed.type === "revealSource" && typeof typed.line === "number" && Number.isInteger(typed.line) && typed.line > 0) {
+        this.revealSourceLine(typed.line);
+      }
     });
 
     this.postPayload();
   }
 
   public refreshFromDocument(document: vscode.TextDocument, showInformation: boolean): void {
-    this.latestPayload = buildPayloadFromDocument(document);
+    const documentKey = `${document.uri.toString()}::${document.version}::${document.languageId}`;
+    if (!this.latestPayload || this.latestDocumentKey !== documentKey) {
+      this.latestPayload = buildPayloadFromDocument(document);
+      this.latestDocumentKey = documentKey;
+      this.latestDocumentUri = document.uri.toString();
+    }
+    const activeEditor = vscode.window.activeTextEditor;
+    this.activeSourceLine = activeEditor?.document.uri.toString() === document.uri.toString()
+      ? activeEditor.selection.active.line + 1
+      : undefined;
     this.postPayload();
 
     if (showInformation) {
@@ -123,6 +143,9 @@ class DSOutputViewProvider implements vscode.WebviewViewProvider {
   }
 
   public pushEmpty(reason: string): void {
+    this.latestDocumentKey = undefined;
+    this.latestDocumentUri = undefined;
+    this.activeSourceLine = undefined;
     this.latestPayload = {
       mode: "code",
       sourceLanguage: "unknown",
@@ -134,12 +157,37 @@ class DSOutputViewProvider implements vscode.WebviewViewProvider {
     this.postPayload();
   }
 
+  public setActiveSourceLine(document: vscode.TextDocument, zeroBasedLine: number | undefined): void {
+    if (this.latestDocumentUri !== document.uri.toString()) {
+      return;
+    }
+    this.activeSourceLine = typeof zeroBasedLine === "number" ? zeroBasedLine + 1 : undefined;
+    if (this.view) {
+      void this.view.webview.postMessage({ type: "highlightSource", line: this.activeSourceLine });
+    }
+  }
+
+  private revealSourceLine(line: number): void {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.uri.toString() !== this.latestDocumentUri) {
+      return;
+    }
+
+    const position = new vscode.Position(Math.min(line - 1, editor.document.lineCount - 1), 0);
+    editor.selection = new vscode.Selection(position, position);
+    editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    this.setActiveSourceLine(editor.document, position.line);
+  }
+
   private postPayload(): void {
     if (!this.view || !this.latestPayload) {
       return;
     }
 
-    void this.view.webview.postMessage({ type: "initData", payload: this.latestPayload });
+    void this.view.webview.postMessage({
+      type: "initData",
+      payload: { ...this.latestPayload, activeSourceLine: this.activeSourceLine },
+    });
   }
 
   private getHtmlForWebview(webview: vscode.Webview, extensionUri: vscode.Uri): string {

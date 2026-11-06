@@ -1,4 +1,4 @@
-import * as vscode from "vscode";
+import type * as vscode from "vscode";
 import { DslParseError, ParsedDsl, parseDsl } from "./parser";
 
 export type ConfidenceLevel = "high" | "medium" | "low";
@@ -22,27 +22,28 @@ export interface LinearSnapshot {
   structureType: LinearStructureType;
   name: string;
   items: string[];
+  itemSourceLines?: Array<number | undefined>;
 }
 
 export interface HashTableSnapshot {
   kind: "hash-table";
   structureType: "hash-table";
   name: string;
-  entries: Array<{ key: string; value: string }>;
+  entries: Array<{ key: string; value: string; sourceLine?: number }>;
 }
 
 export interface MapSnapshot {
   kind: "map";
   structureType: "map";
   name: string;
-  entries: Array<{ key: string; value: string }>;
+  entries: Array<{ key: string; value: string; sourceLine?: number }>;
 }
 
 export interface TreeSnapshot {
   kind: "tree";
   structureType: TreeStructureType;
   name: string;
-  levels: string[][];
+  nodes: Array<{ path: string; value: string; sourceLine?: number }>;
 }
 
 export interface GraphSnapshot {
@@ -50,7 +51,7 @@ export interface GraphSnapshot {
   structureType: GraphStructureType;
   name: string;
   nodeCount: number;
-  edges: Array<{ from: string; to: string; weight?: string }>;
+  edges: Array<{ from: string; to: string; weight?: string; sourceLine?: number }>;
 }
 
 export interface DisjointSetSnapshot {
@@ -104,6 +105,7 @@ interface MutableTreeState {
   structureType: TreeStructureType;
   values: string[];
   levelValues: Map<number, string[]>;
+  pathValues: Map<string, string>;
 }
 
 interface MutableGraphState {
@@ -126,6 +128,9 @@ interface MutableTreeNode {
 }
 
 const CODE_LANGUAGE_IDS = new Set(["python", "java", "cpp", "c"]);
+const MAX_SOURCE_LENGTH = 1_000_000;
+const MAX_ARRAY_INDEX = 10_000;
+const MAX_EXPANDED_LINES = 20_000;
 const LINKED_LIST_FAMILY = new Set<LinearStructureType>([
   "linked-list",
   "doubly-linked-list",
@@ -133,12 +138,22 @@ const LINKED_LIST_FAMILY = new Set<LinearStructureType>([
 ]);
 
 export function buildPayloadFromDocument(document: vscode.TextDocument): VisualizationPayload {
-  const source = document.getText();
-  const languageId = document.languageId;
+  return buildPayload(document.getText(), document.languageId);
+}
+
+export function buildPayload(source: string, languageId: string): VisualizationPayload {
+  if (source.length > MAX_SOURCE_LENGTH) {
+    return { mode: "code", sourceLanguage: languageId, confidence: "low", notes: ["File is too large to analyze (limit: 1,000,000 characters)."], structures: [], generatedAt: new Date().toISOString() };
+  }
   const hasDslMarker = /^\s*@ds\s+/m.test(source);
 
   if (CODE_LANGUAGE_IDS.has(languageId)) {
-    const codeResult = extractFromCode(source, languageId);
+    let codeResult: CodeExtractionResult;
+    try {
+      codeResult = extractFromCode(source, languageId);
+    } catch (error) {
+      return { mode: "code", sourceLanguage: languageId, confidence: "low", notes: [error instanceof Error ? error.message : "Unable to analyze this file."], structures: [], generatedAt: new Date().toISOString() };
+    }
     if (codeResult.structures.length > 0) {
       return {
         mode: "code",
@@ -176,7 +191,7 @@ export function buildPayloadFromDocument(document: vscode.TextDocument): Visuali
     const message =
       error instanceof DslParseError
         ? error.message
-        : "No supported structures were detected from code or DSL.";
+        : error instanceof Error ? error.message : "No supported structures were detected from code or DSL.";
 
     return {
       mode: "code",
@@ -234,6 +249,9 @@ function buildDslSnapshots(parsed: ParsedDsl): StructureSnapshot[] {
     const items: string[] = [];
     for (const op of block.operations) {
       if (op.cmd === "set") {
+        if (op.index > MAX_ARRAY_INDEX) {
+          throw new Error(`Array index exceeds the supported limit of ${MAX_ARRAY_INDEX}.`);
+        }
         while (items.length <= op.index) {
           items.push("-");
         }
@@ -276,9 +294,9 @@ function extractFromCode(source: string, languageId: string): CodeExtractionResu
     detectManualBinaryTreeAssignments(line, trees);
     detectGraphDeclarations(line, graphs);
 
-    applyArraySetOperation(line, linear);
-    applyLinearMethodOperation(line, linear);
-    applyMapOperations(line, hash, maps);
+    applyArraySetOperation(line, linear, maps);
+    applyLinearMethodOperation(line, linear, hash, maps, trees);
+    applyMapOperations(line, hash, maps, linear, trees);
     applyTreeOperations(line, trees);
     applyGraphOperations(line, graphs);
 
@@ -330,12 +348,15 @@ function extractFromCode(source: string, languageId: string): CodeExtractionResu
   }
 
   for (const treeState of trees.values()) {
-    const levels =
+    if (treeState.values.length > 2_000) {
+      throw new Error("Tree has too many insertions to analyze (limit: 2,000).");
+    }
+    const nodes =
       treeState.structureType === "binary-search-tree"
-        ? buildBstLevels(treeState.values)
-        : buildLevelsFromDepthMap(treeState.levelValues);
+        ? buildBstNodes(treeState.values)
+        : Array.from(treeState.pathValues, ([path, value]) => ({ path, value }));
 
-    if (levels.length === 0) {
+    if (nodes.length === 0) {
       continue;
     }
 
@@ -343,7 +364,7 @@ function extractFromCode(source: string, languageId: string): CodeExtractionResu
       kind: "tree",
       structureType: treeState.structureType,
       name: treeState.name,
-      levels,
+      nodes,
     });
   }
 
@@ -378,6 +399,8 @@ function extractFromCode(source: string, languageId: string): CodeExtractionResu
     notes.push("Best effort parser: complex control flow may produce partial results.");
   }
 
+  addSourceLinks(structures, sourceLines);
+
   return {
     structures,
     confidence: structures.length > 0 ? "medium" : "low",
@@ -385,10 +408,82 @@ function extractFromCode(source: string, languageId: string): CodeExtractionResu
   };
 }
 
+function addSourceLinks(structures: StructureSnapshot[], sourceLines: string[]): void {
+  const findLast = (matches: (line: string) => boolean): number | undefined => {
+    for (let index = sourceLines.length - 1; index >= 0; index--) {
+      if (matches(cleanLine(sourceLines[index]))) {
+        return index + 1;
+      }
+    }
+    return undefined;
+  };
+
+  for (const structure of structures) {
+    if (structure.kind === "linear") {
+      structure.itemSourceLines = structure.items.map((value, itemIndex) =>
+        findLast((line) => {
+          const name = escapeRegex(structure.name);
+          const sourceValue = escapeRegex(value);
+          const isMethodCall = new RegExp(`^${name}\\.\\w+\\([^)]*${sourceValue}`).test(line);
+          const isArrayWrite = new RegExp(`^${name}\\s*\\[\\s*${itemIndex}\\s*\\]\\s*=\\s*${sourceValue}`).test(line);
+          const isLiteralDeclaration = new RegExp(`(?:\\b${name}\\s*=\\s*\\[|\\[\\s*\\]\\s*${name}\\s*=\\s*\\{)`).test(line);
+          return isMethodCall || isArrayWrite || isLiteralDeclaration;
+        })
+      );
+      continue;
+    }
+
+    if (structure.kind === "hash-table" || structure.kind === "map") {
+      structure.entries.forEach((entry) => {
+        entry.sourceLine = findLast((line) =>
+          line.includes(structure.name) && line.includes(entry.key) && line.includes(entry.value)
+        );
+      });
+      continue;
+    }
+
+    if (structure.kind === "tree") {
+      structure.nodes.forEach((node) => {
+        const pathExpression = node.path
+          .split("")
+          .map((direction) => direction === "L" ? "left" : "right")
+          .join(".");
+        const target = pathExpression ? `${structure.name}.${pathExpression}` : structure.name;
+        node.sourceLine = findLast((line) =>
+          line.includes(target) && line.includes("TreeNode") && line.includes(node.value)
+        );
+      });
+      continue;
+    }
+
+    if (structure.kind === "graph") {
+      structure.edges.forEach((edge) => {
+        edge.sourceLine = findLast((line) =>
+          line.includes(structure.name) && line.includes(edge.from) && line.includes(edge.to) &&
+          (edge.weight === undefined || line.includes(edge.weight))
+        );
+      });
+    }
+  }
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function cleanLine(line: string): string {
-  const withoutSlash = line.replace(/\/\/.*$/, "");
-  const withoutHash = withoutSlash.replace(/#.*/, "");
-  return withoutHash.trim();
+  let quote = "";
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === "#" || (char === "/" && line[i + 1] === "/")) return line.slice(0, i).trim();
+  }
+  return line.trim();
 }
 
 interface ParsedSimpleForLoop {
@@ -415,6 +510,10 @@ function expandSimpleForLoops(lines: string[]): string[] {
     }
 
     const bodyLines = lines.slice(index + 1, blockEndIndex);
+    const iterations = Math.max(0, loopHeader.end - loopHeader.start + (loopHeader.inclusive ? 1 : 0));
+    if (!Number.isSafeInteger(loopHeader.start) || !Number.isSafeInteger(loopHeader.end) || iterations * bodyLines.length > MAX_EXPANDED_LINES || iterations > MAX_EXPANDED_LINES || expanded.length + iterations * bodyLines.length > MAX_EXPANDED_LINES) {
+      throw new Error(`Loop expansion exceeds the supported limit of ${MAX_EXPANDED_LINES} lines.`);
+    }
     const shouldContinue = (value: number): boolean =>
       loopHeader.inclusive ? value <= loopHeader.end : value < loopHeader.end;
 
@@ -491,6 +590,7 @@ function detectArrayDeclarations(line: string, linear: Map<string, MutableLinear
 
   const pythonListMatch = line.match(/^(\w+)\s*=\s*\[(.*)\]\s*;?$/);
   if (pythonListMatch) {
+    if (/^\s*\[\s*\]\s+for\s+/.test(pythonListMatch[2])) return;
     const name = pythonListMatch[1];
     const values = splitCsv(pythonListMatch[2]);
     linear.set(name, {
@@ -510,6 +610,19 @@ function detectArrayDeclarations(line: string, linear: Map<string, MutableLinear
       type: "array",
       items: values,
     });
+    return;
+  }
+  const javaArrayMatch = line.match(/^[\w<>]+\s*\[\s*\]\s+(\w+)\s*=\s*\{(.*)\}\s*;?$/);
+  if (javaArrayMatch) {
+    linear.set(javaArrayMatch[1], { name: javaArrayMatch[1], type: "array", items: splitCsv(javaArrayMatch[2]) });
+    return;
+  }
+
+  // Remember allocated Java/C arrays even when their elements are not statically known.
+  // This prevents writes such as `arr[++top] = value` from being misread as map entries.
+  const allocatedArrayMatch = line.match(/^[\w<>]+\s*\[\s*\]\s+(\w+)\s*=\s*new\s+[\w<>]+\s*\[[^\]]+\]\s*;?$/);
+  if (allocatedArrayMatch) {
+    ensureLinear(allocatedArrayMatch[1], "array", linear);
   }
 }
 
@@ -558,6 +671,25 @@ function detectContainerDeclarations(
     }
   }
 
+  // Java educational examples often implement these structures as local, non-generic classes.
+  // Treat only explicit `Type instance = new Type(...)` declarations as containers; this avoids
+  // guessing from arbitrary method names later in the file.
+  const javaCustomContainer = line.match(
+    /^\s*(Stack|LinkedList|DoublyLinkedList|CircularLinkedList)\s+(\w+)\s*=\s*new\s+\1\s*\([^;]*\)\s*;?$/
+  );
+  if (javaCustomContainer) {
+    const [, className, name] = javaCustomContainer;
+    const type: LinearStructureType =
+      className === "Stack"
+        ? "stack"
+        : className === "DoublyLinkedList"
+          ? "doubly-linked-list"
+          : className === "CircularLinkedList"
+            ? "circular-linked-list"
+            : "linked-list";
+    ensureLinear(name, type, linear);
+  }
+
   const pythonTreeDecl = line.match(/^(\w+)\s*=\s*(?:BST|BinarySearchTree|TreeNode)\s*\(/);
   if (pythonTreeDecl) {
     const name = pythonTreeDecl[1];
@@ -573,7 +705,7 @@ function detectContainerDeclarations(
 
 function detectTreeNodeDeclarations(line: string, trees: Map<string, MutableTreeState>): void {
   const createdRoot = line.match(
-    /^(?:\w+::)?(?:TreeNode|Node)\s*\*\s*(\w+)\s*=\s*new\s+(?:\w+::)?(?:TreeNode|Node)\((.+?)\)\s*;?$/
+    /^(?:\w+::)?(?:TreeNode|BinaryTreeNode)\s*\*\s*(\w+)\s*=\s*new\s+(?:\w+::)?(?:TreeNode|BinaryTreeNode)\((.+?)\)\s*;?$/
   );
   if (createdRoot) {
     const name = createdRoot[1];
@@ -586,7 +718,7 @@ function detectTreeNodeDeclarations(line: string, trees: Map<string, MutableTree
   }
 
   const createdRootTyped = line.match(
-    /^(?:[\w<>]+\s+)+(\w+)\s*=\s*new\s+(?:\w+::)?(?:TreeNode|Node)\((.+?)\)\s*;?$/
+    /^(?:[\w<>]+\s+)+(\w+)\s*=\s*new\s+(?:\w+::)?(?:TreeNode|BinaryTreeNode)\((.+?)\)\s*;?$/
   );
   if (createdRootTyped) {
     const name = createdRootTyped[1];
@@ -598,7 +730,7 @@ function detectTreeNodeDeclarations(line: string, trees: Map<string, MutableTree
     return;
   }
 
-  const createdRootPython = line.match(/^\s*(\w+)\s*=\s*(?:TreeNode|Node)\((.+?)\)\s*;?$/);
+  const createdRootPython = line.match(/^\s*(\w+)\s*=\s*(?:TreeNode|BinaryTreeNode)\((.+?)\)\s*;?$/);
   if (createdRootPython) {
     const name = createdRootPython[1];
     const value = normalizeToken(createdRootPython[2]);
@@ -610,7 +742,7 @@ function detectTreeNodeDeclarations(line: string, trees: Map<string, MutableTree
   }
 
   const nullRoot = line.match(
-    /^(?:\w+::)?(?:TreeNode|Node)\s*\*\s*(\w+)\s*=\s*(?:NULL|nullptr|0)\s*;?$/
+    /^(?:\w+::)?(?:TreeNode|BinaryTreeNode)\s*\*\s*(\w+)\s*=\s*(?:NULL|nullptr|0)\s*;?$/
   );
   if (nullRoot) {
     const name = nullRoot[1];
@@ -635,7 +767,7 @@ function detectTreeNodeDeclarations(line: string, trees: Map<string, MutableTree
 
 function detectManualBinaryTreeAssignments(line: string, trees: Map<string, MutableTreeState>): void {
   const match = line.match(
-    /^(\w+)((?:(?:->|\.)\s*(?:left|right))+?)\s*=\s*(?:new\s+)?(?:\w+::)?(?:TreeNode|Node)\((.+?)\)\s*;?$/
+    /^(\w+)((?:(?:->|\.)\s*(?:left|right))+?)\s*=\s*(?:new\s+)?(?:\w+::)?(?:TreeNode|BinaryTreeNode)\((.+?)\)\s*;?$/
   );
   if (!match) {
     return;
@@ -649,6 +781,8 @@ function detectManualBinaryTreeAssignments(line: string, trees: Map<string, Muta
   const treeState = ensureTree(rootName, trees, "binary-tree");
   if (treeState.structureType === "binary-tree") {
     addTreeLevelValue(treeState, depth, value);
+    const nodePath = Array.from(path.matchAll(/(?:->|\.)\s*(left|right)/g), (part) => part[1] === "left" ? "L" : "R").join("");
+    treeState.pathValues.set(nodePath, value);
   }
 }
 
@@ -723,14 +857,18 @@ function detectMapSetLiterals(
   }
 }
 
-function applyArraySetOperation(line: string, linear: Map<string, MutableLinearState>): void {
+function applyArraySetOperation(line: string, linear: Map<string, MutableLinearState>, maps: Map<string, MutableMapState>): void {
   const arraySetMatch = line.match(/^(\w+)\s*\[\s*(\d+)\s*\]\s*=\s*(.+?)\s*;?$/);
   if (!arraySetMatch) {
     return;
   }
 
   const name = arraySetMatch[1];
+  if (maps.has(name) || !linear.has(name)) return;
   const index = Number(arraySetMatch[2]);
+  if (!Number.isSafeInteger(index) || index > MAX_ARRAY_INDEX) {
+    throw new Error(`Array index exceeds the supported limit of ${MAX_ARRAY_INDEX}.`);
+  }
   const value = normalizeToken(arraySetMatch[3]);
 
   const state = ensureLinear(name, inferLinearType(name, "array"), linear);
@@ -740,7 +878,7 @@ function applyArraySetOperation(line: string, linear: Map<string, MutableLinearS
   state.items[index] = value;
 }
 
-function applyLinearMethodOperation(line: string, linear: Map<string, MutableLinearState>): void {
+function applyLinearMethodOperation(line: string, linear: Map<string, MutableLinearState>, hash: Map<string, MutableHashState>, maps: Map<string, MutableMapState>, trees: Map<string, MutableTreeState>): void {
   const methodMatch = line.match(/^(\w+)\.(\w+)\((.*?)\)\s*;?$/);
   if (!methodMatch) {
     return;
@@ -748,12 +886,15 @@ function applyLinearMethodOperation(line: string, linear: Map<string, MutableLin
 
   const name = methodMatch[1];
   const method = methodMatch[2];
+  if (hash.has(name) || maps.has(name) || trees.has(name)) return;
+  if (!["push", "append", "add", "insert", "push_back", "offer", "enqueue", "appendleft", "push_front", "pop", "pop_back", "removeLast", "dequeue", "poll", "remove", "popleft", "pop_front", "removeFirst"].includes(method)) return;
+  if (!linear.has(name)) return;
   const args = splitCsv(methodMatch[3]);
 
   const hint = inferTypeFromMethod(name, method);
   const state = ensureLinear(name, hint, linear);
 
-  if (["push", "append", "add", "push_back", "offer", "enqueue"].includes(method)) {
+  if (["push", "append", "add", "push_back", "offer", "enqueue"].includes(method) || (method === "insert" && LINKED_LIST_FAMILY.has(state.type))) {
     if (args.length > 0) {
       state.items.push(normalizeToken(args[0]));
     }
@@ -792,10 +933,13 @@ function applyLinearMethodOperation(line: string, linear: Map<string, MutableLin
 function applyMapOperations(
   line: string,
   hash: Map<string, MutableHashState>,
-  maps: Map<string, MutableMapState>
+  maps: Map<string, MutableMapState>,
+  linear: Map<string, MutableLinearState>,
+  trees: Map<string, MutableTreeState>
 ): void {
   const bracketSet = line.match(/^(\w+)\s*\[\s*([^\]]+)\s*\]\s*=\s*(.+?)\s*;?$/);
   if (bracketSet) {
+    if (linear.has(bracketSet[1])) return;
     const table = ensureMap(bracketSet[1], maps);
     table.entries.set(normalizeToken(bracketSet[2]), normalizeToken(bracketSet[3]));
     return;
@@ -811,6 +955,7 @@ function applyMapOperations(
   const putMatch = line.match(/^(\w+)\.(?:put|insert|set)\((.+?)\)\s*;?$/);
   if (putMatch) {
     const name = putMatch[1];
+    if (trees.has(name) || linear.has(name)) return;
     const args = splitCsv(putMatch[2]);
     if (args.length >= 2) {
       const table = ensureMap(name, maps);
@@ -1081,6 +1226,7 @@ function ensureTree(
     structureType: defaultType,
     values: [],
     levelValues: new Map<number, string[]>(),
+    pathValues: new Map<string, string>(),
   };
   trees.set(name, created);
   return created;
@@ -1254,6 +1400,7 @@ function addTreeLevelValue(state: MutableTreeState, depth: number, value: string
   const level = state.levelValues.get(depth) ?? [];
   level.push(value);
   state.levelValues.set(depth, level);
+  if (depth === 0) state.pathValues.set("", value);
 }
 
 function buildLevelsFromDepthMap(levelValues: Map<number, string[]>): string[][] {
@@ -1299,6 +1446,37 @@ function buildBstLevels(values: string[]): string[][] {
   }
 
   return levels;
+}
+
+function buildBstNodes(values: string[]): Array<{ path: string; value: string }> {
+  // Build iteratively so sorted inputs cannot overflow the JavaScript call stack.
+  let root: MutableTreeNode | null = null;
+  for (const value of values) {
+    if (!root) {
+      root = { value, left: null, right: null };
+      continue;
+    }
+    let current = root;
+    while (true) {
+      const side = compareTreeValues(value, current.value) < 0 ? "left" : "right";
+      const next: MutableTreeNode | null = current[side];
+      if (!next) {
+        current[side] = { value, left: null, right: null };
+        break;
+      }
+      current = next;
+    }
+  }
+  if (!root) return [];
+  const nodes: Array<{ path: string; value: string }> = [];
+  const pending: Array<{ node: MutableTreeNode; path: string }> = [{ node: root, path: "" }];
+  for (let i = 0; i < pending.length; i++) {
+    const { node, path } = pending[i];
+    nodes.push({ path, value: node.value });
+    if (node.left) pending.push({ node: node.left, path: path + "L" });
+    if (node.right) pending.push({ node: node.right, path: path + "R" });
+  }
+  return nodes;
 }
 
 function insertIntoBst(root: MutableTreeNode | null, value: string): MutableTreeNode {
